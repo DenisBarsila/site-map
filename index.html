@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Building Area Tracker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+    }
+    #areaLabel {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(0,0,0,0.6);
+      color: #fff;
+      padding: 8px 12px;
+      border-radius: 4px;
+      font-family: sans-serif;
+      z-index: 1000;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="areaLabel">Area: ?</div>
+
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin="">
+  </script>
+  <!-- Mapbox Omnivore to load KML -->
+  <script src="https://unpkg.com/@mapbox/leaflet-omnivore@0.3.4/leaflet-omnivore.min.js"></script>
+
+  <script>
+    // 1) Create the map
+    var map = L.map('map');
+
+    // Base map (simple OSM tiles)
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 22,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    // 2) Your site bounds (SW & NE corners you gave me)
+    var southWest = L.latLng(53.346075559631565, -6.256866882697687);
+    var northEast = L.latLng(53.34677141662506, -6.25528030289507);
+    var imageBounds = L.latLngBounds(southWest, northEast);
+
+    // 3) Overlay your building image
+    L.imageOverlay("overlay.png", imageBounds).addTo(map);
+    map.fitBounds(imageBounds);
+
+    // 4) Load your Areas.kml polygons
+    var areasLayer = null;
+    var areaPolygons = []; // {name: "Area1", layer: L.Polygon}
+
+    function loadAreas() {
+      var kmlLayer = omnivore.kml('Areas.kml')
+        .on('ready', function (e) {
+          areasLayer = e.target;
+          areasLayer.addTo(map);
+
+          areasLayer.eachLayer(function(layer) {
+            if (layer.feature &&
+                layer.feature.geometry &&
+                layer.feature.geometry.type === 'Polygon') {
+
+              var name = layer.feature.properties.name || 'Unknown';
+              areaPolygons.push({ name: name, layer: layer });
+            }
+          });
+        })
+        .on('error', function (e) {
+          console.error('Error loading KML', e.error);
+          alert('Could not load Areas.kml – check the file name and location.');
+        });
+    }
+
+    // Simple point-in-polygon (ray casting)
+    function pointInPolygon(latlng, polygon) {
+      var x = latlng.lat;
+      var y = latlng.lng;
+      var inside = false;
+      var latlngs = polygon.getLatLngs()[0]; // outer ring
+
+      for (var i = 0, j = latlngs.length - 1; i < latlngs.length; j = i++) {
+        var xi = latlngs[i].lat, yi = latlngs[i].lng;
+        var xj = latlngs[j].lat, yj = latlngs[j].lng;
+
+        var intersect = ((yi > y) !== (yj > y)) &&
+          (x < (xj - xi) * (y - yi) / (yj - yi + 0.0000001) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    function detectArea(latlng) {
+      var label = document.getElementById('areaLabel');
+      var current = null;
+
+      for (var i = 0; i < areaPolygons.length; i++) {
+        if (pointInPolygon(latlng, areaPolygons[i].layer)) {
+          current = areaPolygons[i].name;
+          break;
+        }
+      }
+
+      if (current) {
+        label.textContent = "Area: " + current;
+      } else {
+        label.textContent = "Area: outside";
+      }
+    }
+
+    // 5) GPS tracking
+    var userMarker = null;
+
+    function startGps() {
+      if (!navigator.geolocation) {
+        alert("Geolocation not supported on this device.");
+        return;
+      }
+
+      navigator.geolocation.watchPosition(
+        function(pos) {
+          var lat = pos.coords.latitude;
+          var lng = pos.coords.longitude;
+          var latlng = L.latLng(lat, lng);
+
+          if (!userMarker) {
+            userMarker = L.marker(latlng).addTo(map);
+          } else {
+            userMarker.setLatLng(latlng);
+          }
+
+          detectArea(latlng);
+        },
+        function(err) {
+          console.error(err);
+          alert("GPS error: " + err.message);
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 1000,
+          timeout: 10000
+        }
+      );
+    }
+
+    loadAreas();
+    startGps();
+  </script>
+</body>
+</html>
